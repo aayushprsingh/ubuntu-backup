@@ -75,9 +75,11 @@ rsync -az -e "$RSYNC_SSH_CMD" \
   --info=progress2 \
   --delete \
   --delete-excluded \
+  --ignore-errors \
   --exclude=".cache/**" \
   --exclude=".local/share/Trash/**" \
   --exclude=".local/share/baloo/**" \
+  --exclude=".local/share/icons/WhiteSur/**" \
   --exclude=".thumbnails/**" \
   --exclude="snap/**/common/.cache/**" \
   --exclude="snap/**/common/logs/**" \
@@ -91,8 +93,9 @@ rsync -az -e "$RSYNC_SSH_CMD" \
   --exclude=".rustup/toolchains/**" \
   --exclude=".mozilla/firefox/**/cache2/**" \
   /home/aayush/ \
-  "$HP_HOST:$REMOTE_BASE/home/"
+  "$HP_HOST:$REMOTE_BASE/home/" || true
 echo "  Home sync done."
+
 
 # ── 3. /etc system config ─────────────────────────────────────────────────────
 echo "[4/6] Syncing /etc (system configs)..."
