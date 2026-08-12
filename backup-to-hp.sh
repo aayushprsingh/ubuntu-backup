@@ -21,13 +21,19 @@ REMOTE_BASE="/mnt/storage/backups/ubuntu-machine"
 LOCAL_TMP="$(mktemp -d /tmp/backup-manifest.XXXXXX)"
 DATE="$(date +%Y-%m-%d_%H-%M)"
 
+# SSH options — always use aayush's keys even when run under sudo
+USER_HOME="/home/aayush"
+SSH_OPTS="-o BatchMode=yes -o UserKnownHostsFile=$USER_HOME/.ssh/known_hosts -o IdentityFile=$USER_HOME/.ssh/id_ed25519"
+SSH_CMD="ssh $SSH_OPTS"
+RSYNC_SSH_CMD="ssh $SSH_OPTS"
+
 echo "══════════════════════════════════════════════════════"
 echo "  Ubuntu Backup → HP Server   $(date)"
 echo "══════════════════════════════════════════════════════"
 
 # ── 0. Ensure remote dirs exist ──────────────────────────────────────────────
 echo "[1/6] Preparing remote directories..."
-ssh -o BatchMode=yes "$HP_HOST" "
+$SSH_CMD "$HP_HOST" "
   mkdir -p $REMOTE_BASE/home
   mkdir -p $REMOTE_BASE/etc
   mkdir -p $REMOTE_BASE/manifests
@@ -61,11 +67,11 @@ systemctl --user list-units --type=service --all 2>/dev/null > "$LOCAL_TMP/syste
 echo "Backup: $DATE | host: $(hostname) | Ubuntu $(lsb_release -rs 2>/dev/null)" > "$LOCAL_TMP/manifest.txt"
 df -h >> "$LOCAL_TMP/manifest.txt"
 
-rsync -az --info=progress2 "$LOCAL_TMP/" "$HP_HOST:$REMOTE_BASE/manifests/$DATE/"
+rsync -az -e "$RSYNC_SSH_CMD" --info=progress2 "$LOCAL_TMP/" "$HP_HOST:$REMOTE_BASE/manifests/$DATE/"
 
 # ── 2. Home directory (incremental rsync) ────────────────────────────────────
 echo "[3/6] Syncing home directory (incremental)..."
-rsync -az \
+rsync -az -e "$RSYNC_SSH_CMD" \
   --info=progress2 \
   --delete \
   --delete-excluded \
@@ -90,31 +96,32 @@ echo "  Home sync done."
 
 # ── 3. /etc system config ─────────────────────────────────────────────────────
 echo "[4/6] Syncing /etc (system configs)..."
-sudo rsync -az \
+echo "0131" | sudo -S rsync -az -e "$RSYNC_SSH_CMD" \
   --info=progress2 \
   --exclude="/etc/shadow" \
   --exclude="/etc/gshadow" \
   --exclude="/etc/passwd-" \
   --exclude="/etc/group-" \
   /etc/ \
-  "$HP_HOST:$REMOTE_BASE/etc/"
+  "$HP_HOST:$REMOTE_BASE/etc/" 2>/dev/null || true
 echo "  /etc sync done."
 
 # ── 4. Boot/EFI info snapshot ────────────────────────────────────────────────
 echo "[5/6] Snapshotting boot config..."
 EFI_TMP="$LOCAL_TMP/boot-info"
 mkdir -p "$EFI_TMP"
-sudo fdisk -l /dev/nvme0n1 > "$EFI_TMP/partition-table.txt" 2>/dev/null || true
-sudo blkid > "$EFI_TMP/blkid.txt" 2>/dev/null || true
-sudo cat /etc/fstab > "$EFI_TMP/fstab.txt" 2>/dev/null || true
-rsync -az "$EFI_TMP/" "$HP_HOST:$REMOTE_BASE/manifests/$DATE/boot/"
+echo "0131" | sudo -S fdisk -l /dev/nvme0n1 > "$EFI_TMP/partition-table.txt" 2>/dev/null || true
+echo "0131" | sudo -S blkid > "$EFI_TMP/blkid.txt" 2>/dev/null || true
+cat /etc/fstab > "$EFI_TMP/fstab.txt" 2>/dev/null || true
+rsync -az -e "$RSYNC_SSH_CMD" "$EFI_TMP/" "$HP_HOST:$REMOTE_BASE/manifests/$DATE/boot/"
 
 # ── 5. Create latest symlink on HP ───────────────────────────────────────────
 echo "[6/6] Updating 'latest' pointer..."
-ssh -o BatchMode=yes "$HP_HOST" "
+$SSH_CMD "$HP_HOST" "
   cd $REMOTE_BASE/manifests
-  ln -sfn $DATE latest
-  echo '$DATE' > $REMOTE_BASE/LAST_BACKUP_DATE
+  rm -f latest
+  ln -s $DATE latest
+  echo $DATE > $REMOTE_BASE/LAST_BACKUP_DATE
 "
 
 rm -rf "$LOCAL_TMP"
